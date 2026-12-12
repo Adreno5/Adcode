@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from adcode.tui.handwriting import LAST_FRAME
+
 LOGO_NEEDLE = '▀'
 
 
@@ -20,6 +22,19 @@ def test_the_first_message_replaces_the_welcome(harness):
     text = harness.screen_text()
     assert 'try /' not in text
     assert LOGO_NEEDLE not in text
+
+
+def test_animation_accepts_typing_and_settles_after_resize(harness):
+    harness.type_text('draft')
+    harness.wait_for_text('draft')
+    harness.resize(64, 20)
+    harness.wait_until(lambda: harness.app._welcome_frame == LAST_FRAME,
+                       timeout=6, description='the signature to finish')
+    assert harness.app.prompt.text == 'draft'
+    assert not harness.app._needs_animation()
+    assert LOGO_NEEDLE in harness.screen_text()
+    counts = {frame.text().count(LOGO_NEEDLE) for frame in harness.screen.frames}
+    assert len(counts) > 2
 
 
 def test_clear_restores_the_welcome_with_no_notice(harness):

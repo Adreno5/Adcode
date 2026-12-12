@@ -13,6 +13,10 @@ import os
 import shutil
 import sys
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from adcode.tui.welcome import Wordmark
 
 _IS_WIN = os.name == 'nt'
 
@@ -75,6 +79,15 @@ class TerminalScreen:
         self._out_handle = None
         self._in_handle = None
         self._last_size = TerminalSize(80, 24)
+        self._image: Wordmark | None = None
+        self._image_cells: tuple[int, int] | None = None
+        self._sixel = False
+        self._cell_pixels: tuple[int, int] | None = None
+        self._kitty = (os.environ.get('TERM') in ('xterm-kitty', 'xterm-ghostty')
+                       or os.environ.get('TERM_PROGRAM') in ('WezTerm', 'ghostty', 'kitty'))
+        self._probe_graphics = sys.stdout.isatty() and not any(
+            os.environ.get(k) for k in ('TMUX', 'STY')) and not os.environ.get(
+                'TERM', '').startswith(('screen', 'tmux'))
 
     # ── size ────────────────────────────────────────────────
     def size(self) -> TerminalSize:
@@ -121,11 +134,17 @@ class TerminalScreen:
             '\x1b[>27u'
             '\x1b[2J\x1b[H'
         )
+        if self._probe_graphics and not self._kitty:
+            self.write('\x1b[c\x1b[16t')  # Primary DA and cell size in pixels
 
     def leave(self) -> None:
         if not self._entered:
             return
         self._entered = False
+        if self._image is not None and self._kitty:
+            from adcode.tui.terminal_image import KITTY_DELETE
+            self.write(KITTY_DELETE)
+        self._image = None
         self.write(
             '\x1b[?1006l\x1b[?1000l\x1b[?2004l'
             '\x1b[<u'           # pop the kitty keyboard protocol flags
@@ -185,6 +204,55 @@ class TerminalScreen:
             pass
 
     # ── output ──────────────────────────────────────────────
+    @property
+    def pixel_images(self) -> bool:
+        return self._probe_graphics and (self._kitty or
+                                         (self._sixel and self._cell_pixels is not None))
+
+    def graphics_report(self, sixel: bool, width: int, height: int) -> None:
+        if sixel:
+            self._sixel = True
+        if 0 < width <= 64 and 0 < height <= 128:
+            self._cell_pixels = width, height
+
+    def refresh_cell_size(self) -> None:
+        if self._probe_graphics and self._sixel and not self._kitty:
+            self.write('\x1b[16t')
+
+    def image_output(self, mark: Wordmark | None, *, repaint: bool = False) -> tuple[str, str]:
+        """Erase the old placement before cell diffs and draw pixels after them."""
+        previous = self._image
+        if previous == mark and (mark is None or
+                                 (not repaint and self._image_cells == self._cell_pixels)):
+            return '', ''
+        from adcode.tui.terminal_image import KITTY_DELETE, kitty_image, sixel_image
+        erase = ''
+        if previous is not None:
+            if self._kitty:
+                erase = KITTY_DELETE
+            else:
+                # Sixel pixels belong to the underlying cells. ECH restores
+                # the paper and clips at the viewport edge after a resize.
+                w, h = self._last_size
+                count = min(previous.columns, w - previous.x)
+                if count > 0:
+                    r, g, b = previous.paper
+                    erase = f'\x1b[48;2;{r};{g};{b}m' + ''.join(
+                        f'\x1b[{y+1};{previous.x+1}H\x1b[{count}X'
+                        for y in range(previous.y, min(h, previous.y + previous.rows))
+                    ) + '\x1b[0m'
+        if mark is None:
+            self._image = None
+            return erase, ''
+        if self._kitty:
+            encoded = kitty_image(mark)
+        else:
+            assert self._cell_pixels is not None
+            encoded = sixel_image(mark, self._cell_pixels)
+        self._image = mark
+        self._image_cells = self._cell_pixels
+        return erase, f'\x1b[{mark.y+1};{mark.x+1}H' + encoded
+
     def write(self, text: str) -> None:
         if not text:
             return

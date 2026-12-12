@@ -646,6 +646,17 @@ class KeyParser:
         final_byte = buffer[index]
         consumed = index + 1
 
+        if final_byte == 'c' and params.startswith('?'):
+            if '4' in params[1:].split(';')[1:]:
+                events.append(KeyEvent(kind='graphics', key='sixel'))
+            return consumed
+        if final_byte == 't' and params.startswith('6;'):
+            parts = params.split(';')
+            if len(parts) == 3 and all(p.isascii() and p.isdigit()
+                                       and len(p) <= 4 for p in parts[1:]):
+                events.append(KeyEvent(kind='graphics', x=int(parts[2]), y=int(parts[1])))
+            return consumed
+
         if final_byte == 'u':
             # The kitty keyboard protocol: CSI <code>[:alt][:base] [;mods] u.
             event = _kitty_key_event(params)

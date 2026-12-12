@@ -14,6 +14,7 @@ dependencies = [
     "httpx2[socks]>=2.16.0",
     "keyring>=25.7.0",
     "openai>=2.45.0",
+    "pillow>=10.0.0",
     "pyperclip>=1.11.0",
     "pyyaml>=6.0",
 ]
@@ -24,9 +25,6 @@ adcode = "adcode.cli:main"
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    # bench/demo.py renders the recorded tour (pillow draws the frames,
-    # ffmpeg assembles the gif/webm).
-    "pillow>=10.0.0",
 ]
 
 [tool.pytest.ini_options]

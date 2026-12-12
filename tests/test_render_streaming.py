@@ -31,6 +31,8 @@ def _force_render(harness, timeout: float = 5.0) -> None:
 
 def test_an_idle_frame_writes_nothing(harness):
     harness.wait_rendered()
+    harness.wait_until(lambda: not harness.app._needs_animation(), timeout=6,
+                       description='the welcome signature to settle')
     harness.wait_idle()
     _force_render(harness)
     frames = _frame_count(harness)
@@ -69,8 +71,10 @@ def test_the_caret_stays_on_the_prompt_when_another_row_is_repainted(harness):
 
 def test_typing_repaints_far_less_than_a_full_frame(harness):
     harness.wait_rendered()
+    harness.wait_until(lambda: not harness.app._needs_animation(), timeout=6,
+                       description='the welcome signature to settle')
     harness.wait_idle()
-    full_frame = _bytes_written(harness)
+    full_frame = len(harness.screen.frames[0].raw)
     assert full_frame > 1_000, full_frame
 
     harness.type_text('hello')

@@ -60,6 +60,8 @@ from adcode.tui.text import (
 from adcode.tui import agents_panel, todo_panel
 from adcode.tui.approval import ApprovalDialog
 from adcode.tui.transcript import LiveRender, TranscriptRenderer
+from adcode.tui.handwriting import DURATION, LAST_FRAME
+from adcode.tui.welcome import paint_welcome
 
 SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 # A column past the end of a line, so a selection can run to its end.
@@ -424,6 +426,8 @@ class AdCodeApp:
         # conversation is cleared so the empty pane suggests something new.
         from adcode.commands import random_tip
         self.welcome_tip = random_tip()
+        self._welcome_start: float | None = None
+        self._welcome_frame = LAST_FRAME
 
     # ── boot ────────────────────────────────────────────────
     def _screen_size(self) -> tuple[int, int]:
@@ -1112,6 +1116,8 @@ class AdCodeApp:
         return max(0.0, time.time() - self.connect_started)
 
     def _needs_animation(self) -> bool:
+        if self._welcome_frame < LAST_FRAME:
+            return True
         # A held Alt needs a tick so the hold timer can fire while the app is
         # otherwise idle -- but only until it has fired: after that the timer
         # has nothing left to do, and a release that never arrives must not
@@ -1140,6 +1146,8 @@ class AdCodeApp:
     def _check_resize(self) -> None:
         columns, rows = self.screen.size()
         if columns != self.canvas.width or rows != self.canvas.height:
+            if isinstance(self.screen, TerminalScreen):
+                self.screen.refresh_cell_size()
             self.canvas.resize(columns, rows)
             self.live_thinking = MarkdownRenderer(max(16, columns - 2))
             self.live_answer = MarkdownRenderer(max(16, columns - 2))
@@ -1184,6 +1192,11 @@ class AdCodeApp:
             self.dirty = True
 
     def _handle_event(self, event: KeyEvent) -> None:
+        if event.kind == 'graphics':
+            if isinstance(self.screen, TerminalScreen):
+                self.screen.graphics_report(event.key == 'sixel', event.x, event.y)
+                self.dirty = True
+            return
         # One key quits, whatever is on the screen -- unless an overlay is
         # capturing a new binding, where the quit chord is the value typed.
         capturing = self.overlay is not None and \
@@ -1972,12 +1985,27 @@ class AdCodeApp:
         self._view_lines = visible
         self._view_start = start
         self._view_top = transcript_top
+        image = None
+        pixel_screen = isinstance(self.screen, TerminalScreen) and self.screen.pixel_images
         if not visible and self.phase == 'idle':
-            # An empty pane: the welcome logo and a random command tip.
-            from adcode.tui.welcome import paint_welcome
-            paint_welcome(self.canvas, transcript_top, separator_y, columns,
-                          self.palette, self.welcome_tip)
+            if self.overlay is None and not self._completion_visible():
+                clock = time.monotonic()
+                if self._welcome_start is None:
+                    self._welcome_start = clock
+                self._welcome_frame = min(LAST_FRAME, int(
+                    (clock - self._welcome_start) * LAST_FRAME / DURATION))
+                mark = paint_welcome(self.canvas, transcript_top, separator_y, columns,
+                                     self.palette, self.welcome_tip, self._welcome_frame,
+                                     pixels=pixel_screen)
+                if mark is None:
+                    self._welcome_frame = LAST_FRAME
+                elif pixel_screen:
+                    image = mark
+            else:
+                self._welcome_frame = LAST_FRAME
         else:
+            self._welcome_start = None
+            self._welcome_frame = LAST_FRAME
             for index, line in enumerate(visible):
                 # Tool call rows declare a bleed so their accent bar sits flush
                 # with the left edge; the gutter inside the row keeps the text
@@ -2010,6 +2038,9 @@ class AdCodeApp:
         # escape is appended only when it moved.  A frame that changes nothing
         # writes nothing at all, which is what keeps an idle UI off the wire.
         payload = self.canvas.render_diff()
+        if isinstance(self.screen, TerminalScreen):
+            erase, draw = self.screen.image_output(image, repaint=payload.startswith('\x1b[H'))
+            payload = erase + payload + draw
         if cursor is not None:
             parts = []
             if self._cursor_visible is not True:
